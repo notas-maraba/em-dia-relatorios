@@ -709,6 +709,31 @@
       } catch (error) { throw mappedError(error, true); }
     }
 
+    async function deletePublisher({groupId, personId, expectedRevision} = {}) {
+      const group = checkedGroupId(groupId), person = checkedPersonId(personId), revision = checkedVersion(expectedRevision, 1);
+      try {
+        const current = await requireManager();
+        if (current.role === 'superintendent' && current.defaultGroupId !== group) throw new AccessDeniedError();
+        const result = await client.rpc('delete_em_dia_publisher', {p_group_id: group, p_person_id: person,
+          p_expected_revision: revision, p_expected_actor_id: current.userId,
+          p_expected_role: current.role, p_expected_default_group_id: current.defaultGroupId});
+        if (result.error) throw result.error;
+        const row = objectResult(result.data);
+        if (Object.keys(row).some(key => !['group_id','person_id','revision','deleted'].includes(key)) ||
+            row.group_id !== group || row.person_id !== person || row.deleted !== true ||
+            responseVersion(row.revision, 1) !== revision + 1) {
+          throw new CloudError('Não foi possível confirmar a exclusão. Recarregue os dados antes de continuar.', 'invalid_response');
+        }
+        return {groupId: group, personId: person, revision: revision + 1, deleted: true};
+      } catch (error) {
+        // These closed server codes mean the transaction rejected deletion.
+        // Never return arbitrary server messages, state or private metadata.
+        if (error?.code === 'PT422') throw new CloudError('Este cartão tem histórico, lembretes ou acesso vinculado. Retire-o do acompanhamento para preservar os dados.', 'publisher_has_history');
+        if (error?.code === 'PT404') throw new CloudError('Este cadastro não está mais disponível. Recarregue os dados.', 'publisher_not_found');
+        throw mappedError(error, true);
+      }
+    }
+
     async function publisherAccounts(groupId) {
       const id = checkedGroupId(groupId);
       try {
@@ -945,7 +970,7 @@
     }
 
     return Object.freeze({profile, groups, read, save, createGroup, readOwnCard, saveOwnCondition, submitOwnReport, readOwnHours, saveOwnHours, saveOwnHoursLaunch, submitOwnHours, readOwnAnnual, saveOwnAnnualGoal, saveOwnAnnualRetro, readOwnTimer, changeOwnTimer, postOwnTimer, listRevisions, reviewRevision, applyOfflineOperation, offlineSnapshot,
-      transferGroups, transferPublisher, publisherAccounts, listUsers, createUser, assignUser, createPublisherUser, listPersonalBindings, bindPersonalCard,
+      transferGroups, transferPublisher, deletePublisher, publisherAccounts, listUsers, createUser, assignUser, createPublisherUser, listPersonalBindings, bindPersonalCard,
       login, loginPassword, logout, session, subscribeAuth});
   }
 
