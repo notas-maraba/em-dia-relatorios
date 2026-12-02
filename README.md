@@ -2,6 +2,10 @@
 
 Aplicativo em português para acompanhar relatórios mensais, cadastrar publicadores e períodos de pioneiro, e gerar PDFs mensais e anuais.
 
+No checklist e em Publicadores, o botão de lixeira abre Remover publicador. Encerrar acompanhamento preserva o cartão e todos os registros: o último mês escolhido continua incluído e as pendências param nos meses seguintes. Relatórios e rascunhos já registrados permanecem no histórico e no checklist de seus meses. Em Publicadores → Todos os cadastros, é possível retomar o acompanhamento contínuo.
+
+Excluir cadastro é uma opção separada para um cartão criado por engano, sem histórico. Exige internet, sincronização das pendências, confirmação pelo nome e confirmação do servidor. O banco bloqueia a exclusão quando há relatórios, lembretes, acesso vinculado, revisões, diário, cronômetro ou acompanhamento pessoal. Administrador e superintendente usam essas ações nos grupos autorizados; o acesso de publicador e a área Meu cartão não oferecem remoção de pessoas.
+
 Em Meu cartão, “Minha condição neste mês → Alterar” permite informar Publicador, Pioneiro regular ou Pioneiro auxiliar no mês selecionado. Está disponível para todas as contas vinculadas a um cartão, inclusive administrador e superintendente. A escolha libera o diário e o cronômetro nos meses de pioneiro e aparece na administração do grupo. Ela vale apenas para aquele mês, preservando os demais períodos e os lançamentos já salvos.
 
 Quando há relatórios pessoais pendentes de sincronização no mesmo grupo administrado, sincronize-os antes de salvar alterações amplas desse grupo. O aplicativo preserva o formulário e a fila.
