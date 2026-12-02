@@ -2,6 +2,10 @@
 
 Publique somente o código desta pasta, com index.html, assets/ e .nojekyll na raiz. Use GitHub Pages, main, / (root). Confira a implantação e o site antes de informar sucesso.
 
+A versão 5.4 exige a migração 20261202160834_empty_publisher_removal antes da interface. Ela acrescenta uma operação de exclusão individual somente para cadastros vazios, sem alterar os dados existentes. Não reaplique migrações já registradas. Confira publisher-removal-security.sql em transação com rollback e a preservação dos doze conjuntos privados. A exclusão precisa de internet, fila local sincronizada e confirmação do servidor; não deve ser substituída por um salvamento amplo enfileirado.
+
+Gestores encontram Remover no checklist e em Publicadores. Encerrar acompanhamento mantém o último mês escolhido incluído e retira as pendências dos meses seguintes. Relatórios e rascunhos existentes permanecem no histórico e no checklist de seus meses. Em Todos os cadastros é possível retomar o acompanhamento contínuo. Excluir cadastro destina-se apenas a um cartão criado por engano, sem registros, lembretes, acessos ou dados pessoais vinculados; requer confirmação explícita. Nenhum cartão real deve ser removido para testar a atualização.
+
 Nunca envie backups, HTML pessoal, relatórios, capturas com dados reais ou arquivos da transferência ao GitHub. Revise a lista manualmente; .gitignore não protege uploads pelo navegador.
 
 A versão 5.2 exige a migração 20261106193836_manager_personal_cards antes da interface. Ela não atribui cartões reais nem altera os registros existentes; o administrador faz o vínculo explícito em Usuários → Cartão pessoal. O perfil de administração e o grupo em consulta permanecem separados do cartão pessoal. Não reaplique migrações já registradas. Recuperação de senha ficou fora desta atualização.

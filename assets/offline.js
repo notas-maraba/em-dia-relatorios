@@ -42,7 +42,7 @@ function create({cloud,core:C,indexedDB,identity,online=()=>true,now=()=>Date.no
   }
   function getSyncStatus(){const pending=active?.outbox.length||0;return {online:isOnline(),available:!!active&&!active.blocked,pending,syncing:!!syncPromise,
     conflicts:(active?.outbox||[]).filter(op=>op.state==='conflict').map(op=>({operationId:op.id,kind:op.kind,code:op.errorCode||'conflict',message:'A nuvem e este aparelho têm alterações diferentes. Preserve a cópia pendente antes de decidir.'})),
-    blocked:!!active?.blocked,blockedReason:active?.blocked||null,error:lastError,needsRefresh,lastSyncedAt:active?.lastSyncedAt||null,
+    blocked:!!active?.blocked,blockedReason:active?.blocked||null,error:lastError,needsRefresh:needsRefresh||!!active?.pendingDeletion,lastSyncedAt:active?.lastSyncedAt||null,
     scope:active?{userId:active.cache.profile.userId,role:active.cache.profile.role,defaultGroupId:active.cache.profile.defaultGroupId,publisherId:active.cache.profile.publisherId,personalGroupId:personalGroup(active.cache.profile)}:null,bindingKey:active?.binding||null};}
   function notify(){const value=getSyncStatus();for(const listener of listeners){try{listener(clone(value));}catch(_){/* A view cannot interrupt storage or sync. */}}}
   function subscribeSync(fn){if(typeof fn!=='function')throw TypeError('Uma função é necessária.');listeners.add(fn);fn(getSyncStatus());return()=>listeners.delete(fn);}
@@ -71,8 +71,8 @@ function create({cloud,core:C,indexedDB,identity,online=()=>true,now=()=>Date.no
       for(const item of snapshot.revisions){if(!groups.has(item.groupId))throw new OfflineError('Cópia fora do grupo.','invalid_response');set('revisions:'+item.groupId,item.items);}
     }return cache;
   }
-  async function installSnapshot(snapshot,userId,expectedGeneration){const cache=cacheSnapshot(snapshot,userId);if(!await still(userId))throw new Errors.AuthRequiredError();
-    const row=await transact(userId,old=>{if(old?.outbox.length){if(old.binding!==binding(cache.profile)){old.blocked='binding_changed';old.generation=(old.generation||0)+1;}return old;}if(expectedGeneration!==undefined&&(old?.generation||0)!==expectedGeneration)return old;return {userId,binding:binding(cache.profile),generation:(old?.generation||0)+1,base:clone(cache),cache,outbox:[],confirmations:{},tails:{},lock:old?.lock||null,blocked:null,lastSyncedAt:new Date(stamp()).toISOString()};});
+  async function installSnapshot(snapshot,userId,expectedGeneration,deleteCheckToken){const cache=cacheSnapshot(snapshot,userId);if(!await still(userId))throw new Errors.AuthRequiredError();
+    const row=await transact(userId,old=>{if(old?.outbox.length){if(old.binding!==binding(cache.profile)){old.blocked='binding_changed';old.generation=(old.generation||0)+1;}return old;}if(expectedGeneration!==undefined&&(old?.generation||0)!==expectedGeneration)return old;if(old?.pendingDeletion&&old.pendingDeletion.token!==deleteCheckToken)return old;return {userId,binding:binding(cache.profile),generation:(old?.generation||0)+1,base:clone(cache),cache,outbox:[],confirmations:{},tails:{},lock:old?.lock||null,blocked:null,lastSyncedAt:new Date(stamp()).toISOString()};});
     if(await still(userId)){active=row;lastError=null;needsRefresh=false;notify();}return row;
   }
   async function ensure(){const userId=await identityId();if(loggingOut||!userId){active=null;return null;}
@@ -82,7 +82,7 @@ function create({cloud,core:C,indexedDB,identity,online=()=>true,now=()=>Date.no
     if(initializing)return initializing;initializing=(async()=>{let row=await ensure();const userId=await identityId();if(!userId)return null;
       if(isOnline()){try{if(row?.outbox.length){const p=await remote(()=>cloud.profile());if(!await still(userId))return null;if(p.userId!==userId||binding(p)!==row.binding){await block(userId,'binding_changed');return null;}
           if(row.blocked){row=await transact(userId,r=>{if(r&&r.binding===binding(p)){r.blocked=null;r.generation=(r.generation||0)+1;}return r;});active=row;notify();}}
-        else{const generation=row?.generation||0;row=await installSnapshot(await remote(()=>cloud.offlineSnapshot()),userId,generation);}
+        else{const generation=row?.generation||0,deleteCheckToken=row?.pendingDeletion&&!(row.lock?.purpose==='publisher_delete'&&row.lock.until>stamp())?row.pendingDeletion.token:undefined;row=await installSnapshot(await remote(()=>cloud.offlineSnapshot()),userId,generation,deleteCheckToken);}
       }catch(error){if(['auth_required','access_denied'].includes(error?.code)){await block(userId,error.code);throw error;}lastError='Não foi possível atualizar a cópia neste momento.';notify();if(!row)throw unavailable();}}
       return row?getSyncStatus():null;})();try{return await initializing;}finally{initializing=null;}
   }
@@ -96,7 +96,7 @@ function create({cloud,core:C,indexedDB,identity,online=()=>true,now=()=>Date.no
     if(key==='timer'){const value=clone(entry.value),delta=Math.max(0,stamp()-entry.at);if(value.status==='running'){value.elapsedMs+=delta;if(!integer(value.elapsedMs))throw new OfflineError('Tempo inválido.','invalid_clock');value.serverNow=new Date(Date.parse(value.serverNow)+delta).toISOString();}return value;}
     return calendar(cache,key,entry.value);
   }
-  async function readResource(key){let row=await ensure();if(!row&&isOnline()){await ready();row=active;}if(!row)throw unavailable();if(row.blocked)throw new Errors.AccessDeniedError();return valueOf(row.cache,key);}
+  async function readResource(key){let row=await ensure();if(!row&&isOnline()){await ready();row=active;}if(!row)throw unavailable();if(row.blocked)throw new Errors.AccessDeniedError();if(row.pendingDeletion&&key==='group:'+row.pendingDeletion.groupId)throw new OfflineError('Confira a versão da nuvem antes de continuar neste grupo.','delete_unconfirmed');return valueOf(row.cache,key);}
   function deriveAnnual(cache,month){const key='annual:'+C.serviceYearForMonth(month),stored=cache.resources[key],card=cache.resources.card?.value,p=card?.state.people[0];if(!stored||!p)return;
     const annual=calendar(cache,key,stored.value),row=annual.months.find(item=>item.month===month);if(!row)return;const report=C.getReport(card.state,p.id,month),diary=cache.resources['diary:'+month]?.value,prestart=month<p.startMonth,kind=report?.received?report.kind:prestart?'regular':C.roleAt(p,month),current=annual.today.slice(0,7);
     row.kind=kind;row.minutes=null;row.studies=null;row.canEditRetro=false;
@@ -188,6 +188,8 @@ function create({cloud,core:C,indexedDB,identity,online=()=>true,now=()=>Date.no
     let row=await ensure();if(!row){await ready();row=active;}if(!row)throw unavailable();if(row.blocked)throw new Errors.AccessDeniedError();const userId=row.userId,operationId=id();let output;
     const payload={...clone(args),userId,groupId:kind==='group_save'?args.groupId:personalGroup(row.cache.profile),personId:kind==='group_save'?null:row.cache.profile.publisherId};
     const saved=await transact(userId,current=>{if(!current||current.binding!==row.binding||current.blocked)throw new Errors.AccessDeniedError();
+      if(current.lock?.purpose==='publisher_delete'&&current.lock.until>stamp())throw new OfflineError('Aguarde a exclusão em andamento antes de salvar alterações.','sync_busy');
+      if(current.pendingDeletion)throw new OfflineError('Recarregue os dados da nuvem para conferir a exclusão antes de salvar.','delete_unconfirmed');
       if(kind==='group_save'&&current.outbox.some(op=>['report_manual','report_diary'].includes(op.kind)&&op.payload.groupId===args.groupId))throw new OfflineError('Sincronize os relatórios pessoais pendentes antes de salvar alterações na administração deste grupo. O formulário e a fila foram preservados.','pending_personal_reports');
       const cache=clone(current.cache);if(['report_manual','report_diary','timer_post'].includes(kind)){const card=cache.resources.card?.value;if(!card)throw new Errors.AccessDeniedError();const month=kind==='timer_post'?String(args.date).slice(0,7):args.month;payload.conditionKind=(kind==='report_manual'?args.report?.kind:args.expectedKind)??personalKind(card.state,card.state.people[0],month);delete payload.expectedKind;}
       const projected=project(cache,kind,payload,operationId),dependencies={};
@@ -199,9 +201,10 @@ function create({cloud,core:C,indexedDB,identity,online=()=>true,now=()=>Date.no
   async function sync(){
     if(syncPromise)return syncPromise;if(!isOnline())return getSyncStatus();syncPromise=(async()=>{
       let row=await ensure();if(!row)return getSyncStatus();const userId=row.userId;
+      if(row.pendingDeletion){if(!row.outbox.length&&!(row.lock?.purpose==='publisher_delete'&&row.lock.until>stamp())){await ready();row=await ensure();}if(row?.pendingDeletion)return getSyncStatus();}
       async function work(){
-        let lease=await transact(userId,r=>{if(!r)return null;if(r.lock&&r.lock.until>stamp()&&r.lock.owner!==owner)return r;r.lock={owner,until:stamp()+LEASE_MS};return r;});
-        if(!lease||lease.lock?.owner!==owner)return;const heartbeat=setInterval(()=>{transact(userId,r=>{if(r?.lock?.owner===owner)r.lock.until=stamp()+LEASE_MS;return r;}).catch(()=>{});},10000);
+        let lease=await transact(userId,r=>{if(!r)return null;if(r.lock&&r.lock.until>stamp()&&(r.lock.owner!==owner||r.lock.purpose==='publisher_delete'))return r;r.lock={owner,until:stamp()+LEASE_MS};return r;});
+        if(!lease||lease.lock?.owner!==owner||lease.lock.purpose==='publisher_delete')return;const heartbeat=setInterval(()=>{transact(userId,r=>{if(r?.lock?.owner===owner)r.lock.until=stamp()+LEASE_MS;return r;}).catch(()=>{});},10000);
         try{
           while(isOnline()&&await still(userId)){
             row=await transact(userId);if(!row||row.lock?.owner!==owner)return;active=row;if(row.blocked||row.outbox[0]?.state==='conflict')break;
@@ -245,12 +248,51 @@ function create({cloud,core:C,indexedDB,identity,online=()=>true,now=()=>Date.no
       if(after)throw new Errors.AuthRequiredError();active=null;notify();for(const fn of authListeners)fn('SIGNED_OUT',null);
     }finally{loggingOut=false;}}
   async function onlineOnly(method,args){if(!isOnline())throw new OfflineError('Esta ação precisa de uma conexão com a internet.','online_required');const mutating=['createGroup','createUser','assignUser','createPublisherUser','bindPersonalCard','transferPublisher','reviewRevision'].includes(method);
-    if(mutating&&await hasPending())throw new OfflineError('Sincronize as alterações antes desta ação.','pending_changes');const userId=await identityId();let result;
+    if(mutating){const row=await ensure();if(row?.outbox.length)throw new OfflineError('Sincronize as alterações antes desta ação.','pending_changes');if(row?.lock?.purpose==='publisher_delete'&&row.lock.until>stamp())throw new OfflineError('Aguarde a exclusão em andamento.','sync_busy');if(row?.pendingDeletion)throw new OfflineError('Recarregue os dados para conferir a exclusão antes desta ação.','delete_unconfirmed');}const userId=await identityId();let result;
     try{result=await remote(()=>cloud[method](...args));}catch(error){await remoteFailure(error,userId,false);throw error;}
     if(mutating){if(!await still(userId))return {...result,refreshRequired:true};try{const row=await transact(userId);await installSnapshot(await remote(()=>cloud.offlineSnapshot()),userId,row?.generation||0);}
       catch(error){await remoteFailure(error,userId,true);if(await identityId()===userId){needsRefresh=true;lastError='A ação foi confirmada. Atualize a cópia deste aparelho quando a conexão voltar.';notify();}return {...result,refreshRequired:true};}}
     return result;}
-  const api={ready,sync,getSyncStatus,subscribeSync,hasPending,exportPending,discardPending,logoutSafe,
+  async function deletePublisher(args={}){
+    if(!isOnline())throw new OfflineError('Conecte-se à internet para excluir um cadastro.','online_required');
+    const row=await ensure();if(!row||row.blocked)throw new Errors.AuthRequiredError();
+    const userId=row.userId,expectedBinding=row.binding,token=id(),groupId=args.groupId,personId=args.personId,expectedRevision=args.expectedRevision;
+    const p=row.cache.profile;if(!['admin','superintendent'].includes(p.role)||!row.cache.groups.some(g=>g.id===groupId)||p.role==='superintendent'&&p.defaultGroupId!==groupId)throw new Errors.AccessDeniedError();
+    if(typeof personId!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(personId)||['__proto__','constructor','prototype'].includes(personId))throw new OfflineError('Escolha um publicador válido.','invalid_person');
+    if(syncPromise)throw new OfflineError('Aguarde a sincronização terminar.','sync_busy');
+    let held=false,heartbeat,result,confirmed=false,knownRejected=false;
+    try{
+      const acquired=await transact(userId,current=>{if(!current||current.binding!==expectedBinding||current.blocked)throw new Errors.AccessDeniedError();
+        if(current.outbox.length)throw new OfflineError('Sincronize as alterações antes de excluir um cadastro.','pending_changes');
+        if(current.lock&&current.lock.until>stamp())throw new OfflineError('Outra operação está em andamento. Aguarde para excluir.','sync_busy');
+        if(current.pendingDeletion)throw new OfflineError('Recarregue os dados para conferir a exclusão anterior.','delete_unconfirmed');
+        checkVersion(expectedRevision,current.cache,'group:'+groupId);const state=valueOf(current.cache,'group:'+groupId)?.state;
+        if(!state?.people.some(person=>person.id===personId))throw new OfflineError('Este cadastro não está mais disponível. Recarregue os dados.','publisher_not_found');
+        if(Object.values(state.reports).some(reports=>Object.hasOwn(reports,personId))||Object.values(state.reminders).some(reminders=>Object.hasOwn(reminders,personId))||p.publisherId===personId&&personalGroup(p)===groupId)throw new OfflineError('Este cartão tem histórico, lembretes ou acesso vinculado. Retire-o do acompanhamento para preservar os dados.','publisher_has_history');
+        current.lock={owner,token,purpose:'publisher_delete',until:stamp()+LEASE_MS};current.pendingDeletion={token,groupId,personId,expectedRevision};current.generation=(current.generation||0)+1;return current;
+      });held=true;if(!await still(userId))throw new Errors.AuthRequiredError();active=acquired;
+      heartbeat=setInterval(()=>{transact(userId,current=>{if(current?.lock?.token===token&&current.lock.owner===owner)current.lock.until=stamp()+LEASE_MS;return current;}).catch(()=>{});},10000);
+      try{result=await remote(()=>cloud.deletePublisher({groupId,personId,expectedRevision}));}
+      catch(error){knownRejected=['publisher_has_history','publisher_not_found','conflict','access_denied','auth_required','invalid_person','invalid_group','invalid_version'].includes(error?.code);await remoteFailure(error,userId,false);throw error;}
+      if(result?.groupId!==groupId||result.personId!==personId||result.deleted!==true||result.revision!==expectedRevision+1)throw new OfflineError('Não foi possível confirmar a exclusão. Recarregue os dados.','invalid_response');
+      confirmed=true;if(!await still(userId))return {...result,refreshRequired:true};
+      try{
+        // Apply only the server-confirmed removal to the same held scope. This
+        // makes a failed follow-up read a refresh issue, never a repeat delete.
+        const patched=await transact(userId,current=>{if(!current||current.binding!==expectedBinding||current.blocked||current.lock?.token!==token||current.outbox.length)throw new Errors.AccessDeniedError();
+          for(const cache of [current.base,current.cache]){const item=cache.resources['group:'+groupId]?.value;if(!item||item.revision!==expectedRevision)throw new OfflineError('A cópia mudou. Recarregue os dados.','conflict');
+            item.state.people=item.state.people.filter(person=>person.id!==personId);item.revision=item.state.revision=result.revision;C.validate(item.state);mirrorGroupCard(cache,groupId,item.state,result.revision);}
+          delete current.pendingDeletion;current.generation=(current.generation||0)+1;current.lastSyncedAt=new Date(stamp()).toISOString();return current;
+        });if(!await still(userId))return {...result,refreshRequired:true};active=patched;notify();
+        const snapshot=await remote(()=>cloud.offlineSnapshot());if(binding(snapshot?.profile)!==expectedBinding){await block(userId,'binding_changed');return {...result,refreshRequired:true};}
+        const updated=snapshot.states.find(item=>item.groupId===groupId)?.bundle;if(!updated||updated.revision<result.revision||updated.state.people.some(person=>person.id===personId))throw new OfflineError('A cópia recebida ainda não confirmou a exclusão.','invalid_response');
+        const installed=await installSnapshot(snapshot,userId,patched.generation);
+        if(!installed||installed.blocked||installed.binding!==expectedBinding||installed.outbox.length) return {...result,refreshRequired:true};
+      }catch(error){await remoteFailure(error,userId,true);if(await identityId()===userId){needsRefresh=true;lastError='A exclusão foi confirmada. Atualize a cópia deste aparelho antes de continuar.';notify();}return {...result,refreshRequired:true};}
+      return result;
+    }finally{clearInterval(heartbeat);if(held){try{const released=await transact(userId,current=>{if(current?.lock?.token===token&&current.lock.owner===owner){current.lock=null;if(knownRejected)delete current.pendingDeletion;current.generation=(current.generation||0)+1;}return current;});if(await still(userId)){active=released;if(confirmed&&!released||released?.pendingDeletion)needsRefresh=true;notify();}}catch(_){if(await still(userId)){needsRefresh=true;lastError=confirmed?'A exclusão foi confirmada. Atualize a cópia deste aparelho antes de continuar.':'Confira os dados da nuvem antes de repetir a exclusão.';notify();}}}}
+  }
+  const api={ready,sync,getSyncStatus,subscribeSync,hasPending,exportPending,discardPending,logoutSafe,deletePublisher,
     invalidateAccess:async({userId,reason}={})=>{if(!['auth_required','access_denied'].includes(reason))throw new OfflineError('Motivo de acesso inválido.','invalid_input');if(await identityId()===userId)await block(userId,reason);else await ensure();return getSyncStatus();},
     session:async()=>{let row=await ensure();if(!row&&isOnline()){await ready();row=active;}return row&&!row.blocked?{user:{id:row.userId},offline:!isOnline()}:null;},
     profile:async()=>{const row=await ensure();if(!row||row.blocked)throw new Errors.AuthRequiredError();return clone(row.cache.profile);},
