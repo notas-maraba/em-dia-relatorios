@@ -1446,3 +1446,45 @@ test('condition conflicts are not retried, while exact noop keeps its revision',
 test('manual report carries only the captured expected condition and the server rejects stale classification',async()=>{
  const m=mock({role:'publisher',rpcResults:{submit_em_dia_own_report:{data:null,error:{code:'40001'}}}});await assert.rejects(Cloud.create({client:m.client}).submitOwnReport({month:'2026-11',report:{...activity(),kind:'auxiliary'},expectedVersion:0}),Cloud.ConflictError);assert.equal(operationCalls(m.calls)[0][2].p_report.kind,'auxiliary');assert.equal(operationCalls(m.calls).length,1);
 });
+
+const deletedCardRow=(extra={})=>({group_id:group.id,person_id:'p1',revision:4,deleted:true,...extra});
+const deletionArgs=()=>({groupId:group.id,personId:'p1',expectedRevision:3});
+const deletionCalls=m=>m.calls.filter(call=>Array.isArray(call)&&call[0]==='rpc'&&call[1]==='delete_em_dia_publisher');
+test('unused-card deletion sends only identifiers, exact revision and server-verified manager scope',async()=>{
+  const m=mock({rpcResults:{delete_em_dia_publisher:{data:deletedCardRow(),error:null}}});
+  const result=await Cloud.create({client:m.client}).deletePublisher(deletionArgs());
+  assert.deepEqual(result,{groupId:group.id,personId:'p1',revision:4,deleted:true});
+  assert.deepEqual(deletionCalls(m)[0][2],{p_group_id:group.id,p_person_id:'p1',p_expected_revision:3,p_expected_actor_id:user.id,p_expected_role:'superintendent',p_expected_default_group_id:group.id});
+  assert.equal(deletionCalls(m).length,1);assert(!JSON.stringify(deletionCalls(m)).includes('Pessoa fictícia'));
+});
+test('administrator deletion can target an authorized group other than the default',async()=>{
+  const target='10000000-0000-4000-8000-000000000099',m=mock({isAdmin:true,rpcResults:{delete_em_dia_publisher:{data:deletedCardRow({group_id:target}),error:null}}});
+  assert.equal((await Cloud.create({client:m.client}).deletePublisher({...deletionArgs(),groupId:target})).groupId,target);
+  assert.equal(deletionCalls(m)[0][2].p_expected_default_group_id,group.id);assert.equal(deletionCalls(m)[0][2].p_expected_role,'admin');
+});
+test('publisher and superintendent from another group cannot dispatch deletion',async()=>{
+  for(const options of [{role:'publisher'},{membershipRow:{user_id:user.id,group_id:'10000000-0000-4000-8000-000000000099'}}]){
+    const m=mock(options);await assert.rejects(Cloud.create({client:m.client}).deletePublisher(deletionArgs()),Cloud.AccessDeniedError);assert.equal(deletionCalls(m).length,0);
+  }
+});
+test('deletion rejects invalid card, group and revision without invoking the server',async()=>{
+  for(const extra of [{groupId:'bad'},{personId:'__proto__'},{personId:'name/other'},{expectedRevision:0},{expectedRevision:3.5},{expectedRevision:Number.MAX_SAFE_INTEGER}]){
+    const m=mock();await assert.rejects(Cloud.create({client:m.client}).deletePublisher({...deletionArgs(),...extra}),Cloud.CloudError);assert.equal(m.calls.length,0);
+  }
+});
+test('deletion confirmation rejects stale, wrong-scope, incomplete and private extra responses',async()=>{
+  for(const row of [deletedCardRow({group_id:otherGroupId}),deletedCardRow({person_id:'p2'}),deletedCardRow({revision:3}),deletedCardRow({revision:5}),deletedCardRow({deleted:false}),deletedCardRow({state:{private:'fixture'}}),{group_id:group.id,person_id:'p1',revision:4},null]){
+    const m=mock({rpcResults:{delete_em_dia_publisher:{data:row,error:null}}});await assert.rejects(Cloud.create({client:m.client}).deletePublisher(deletionArgs()),e=>e.code==='invalid_response');assert.equal(deletionCalls(m).length,1);
+  }
+});
+test('deletion history and missing-card errors expose closed messages without private server metadata',async()=>{
+  for(const [serverCode,code] of [['PT422','publisher_has_history'],['PT404','publisher_not_found']]){
+    const m=mock({rpcResults:{delete_em_dia_publisher:{data:null,error:{code:serverCode,message:'PRIVATE_FIXTURE_DETAIL',request:{secret:'PRIVATE_FIXTURE_DETAIL'}}}}});
+    await assert.rejects(Cloud.create({client:m.client}).deletePublisher(deletionArgs()),error=>{assert.equal(error.code,code);assert.doesNotMatch(JSON.stringify(error),/PRIVATE_FIXTURE_DETAIL/);return true;});assert.equal(deletionCalls(m).length,1);
+  }
+});
+test('deletion conflicts, denied actors and uncertain transport errors are never retried',async()=>{
+  for(const [error,Type] of [[{code:'40001'},Cloud.ConflictError],[{code:'42501'},Cloud.AccessDeniedError],[{message:'network'},Cloud.CloudError]]){
+    const m=mock({rpcResults:{delete_em_dia_publisher:{data:null,error}}});await assert.rejects(Cloud.create({client:m.client}).deletePublisher(deletionArgs()),Type);assert.equal(deletionCalls(m).length,1);
+  }
+});
