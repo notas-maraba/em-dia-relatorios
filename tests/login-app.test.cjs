@@ -53,3 +53,20 @@ test('email and choices stay in memory through an ordinary reload without persis
 test('clearing a remembered email leaves the login field blank through reload',async()=>{
   const h=setup({preferences:()=>({email:'remembered@example.invalid',rememberEmail:true,stayConnected:false})});await flush();h.element('#login-email').value='';await h.change('login-email','');h.click('cloud-reload');await flush();assert.match(h.element('#app').innerHTML,/id="login-email"[^>]*value=""/);
 });
+
+test('login shows closed safe connection, service and rate-limit messages instead of replacing them with a password warning',async()=>{
+  for(const [code,pattern] of [['login_network_error',/conectar ao serviço de acesso/],['login_unavailable',/temporariamente indisponível/],['login_rate_limit',/Aguarde um pouco/],['online_required',/Conecte-se à internet/],['access_denied',/não tem autorização/]]){
+    const h=setup({}, {loginPassword:async()=>{const error=Error('PRIVATE_PASSWORD PRIVATE_SDK_DETAIL');error.code=code;throw error;}});await flush();await h.submit('login-form',{email:'person@example.invalid',password:'PRIVATE_PASSWORD'});
+    assert.match(h.element('#app').innerHTML,pattern);if(code==='access_denied')assert.match(h.element('#app').innerHTML,/pendências deste aparelho permanecem salvas/);assert.doesNotMatch(h.element('#app').innerHTML,/PRIVATE_PASSWORD|PRIVATE_SDK_DETAIL|Confira o e-mail, a senha e sua conexão/);assert.equal(h.a.calls.remember.length,0);assert.equal(h.element('#login-password').value,'');
+  }
+});
+
+test('confirmed login with unavailable private data offers a reload without rechecking the password or exposing records',async()=>{
+  const h=setup({}, {loginPassword:async()=>({signedIn:true,privateDataReady:false})});await flush();await h.submit('login-form',{email:'person@example.invalid',password:'fixture-password',rememberEmail:'on'});
+  assert.match(h.element('#app').innerHTML,/Seu acesso foi confirmado/);assert.match(h.element('#app').innerHTML,/Tentar carregar novamente/);assert.doesNotMatch(h.element('#app').innerHTML,/Pessoa de Teste|Confira o e-mail autorizado e a senha/);assert.equal(h.privateReads(),0);assert.equal(h.a.calls.remember.length,1);assert.equal(h.window.EmDiaApp.getState(),null);
+});
+
+test('private loading failure after successful authentication does not claim that credentials were rejected',async()=>{
+  let signedIn=false;const h=setup({}, {session:async()=>{if(signedIn)throw Error('PRIVATE_DATA_ERROR');return null;},loginPassword:async()=>{signedIn=true;return{signedIn:true};}});await flush();await h.submit('login-form',{email:'person@example.invalid',password:'fixture-password'});
+  assert.match(h.element('#app').innerHTML,/Seu acesso foi confirmado/);assert.doesNotMatch(h.element('#app').innerHTML,/PRIVATE_DATA_ERROR|Confira o e-mail autorizado e a senha/);assert.equal(h.window.EmDiaApp.getState(),null);
+});

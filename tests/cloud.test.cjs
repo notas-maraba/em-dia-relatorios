@@ -214,7 +214,36 @@ test('falha de login com senha não ecoa detalhes ou credenciais do SDK', async 
 
 test('exceção de transporte no login não retém credenciais na causa', async () => {
   const m = mock({passwordThrow: new Error('Senha apenas de teste!')}), api = Cloud.create({client: m.client});
-  await assert.rejects(api.loginPassword('responsavel@example.test', 'Senha apenas de teste!'), error => error.code === 'login_failed' && error.cause === undefined && !error.message.includes('Senha apenas de teste!'));
+  await assert.rejects(api.loginPassword('responsavel@example.test', 'Senha apenas de teste!'), error => error.code === 'login_network_error' && error.cause === undefined && !error.message.includes('Senha apenas de teste!'));
+});
+
+test('login distinguishes network, unavailable service and rate limiting without retaining private SDK details', async () => {
+  for (const [failure, expected] of [
+    [{status:0,name:'AuthRetryableFetchError'},'login_network_error'],
+    [{name:'AuthRetryableFetchError'},'login_network_error'],
+    [{status:503},'login_unavailable'],
+    [{status:502,name:'AuthRetryableFetchError'},'login_unavailable'],
+    [{status:429},'login_rate_limit'],
+    [{code:'over_request_rate_limit'},'login_rate_limit'],
+    [{status:400,code:'invalid_credentials'},'login_failed'],
+    [{code:'invalid_credentials'},'login_failed'],
+    [{},'login_network_error']
+  ]) {
+    const m=mock({passwordError:{...failure,message:'private@example.invalid PRIVATE_PASSWORD',request:{body:'PRIVATE_PASSWORD'}}});
+    await assert.rejects(Cloud.create({client:m.client}).loginPassword('responsavel@example.test','PRIVATE_PASSWORD'),error=>{
+      assert.equal(error.code,expected);assert.equal(error.cause,undefined);assert.doesNotMatch(error.message,/private@example|PRIVATE_PASSWORD/);assert.doesNotMatch(JSON.stringify(error),/PRIVATE_PASSWORD|request/);return true;
+    });
+    assert.equal(m.calls.filter(call=>Array.isArray(call)&&call[0]==='password').length,1);
+  }
+});
+
+test('session verification failure after password auth has a static sanitized error and grants no login acknowledgement', async () => {
+  for (const [failure,expected] of [[{status:503},'login_unavailable'],[{status:401},'login_unconfirmed'],[{name:'AuthRetryableFetchError',status:0},'login_network_error']]) {
+    const m=mock({authError:{...failure,message:'PRIVATE_PASSWORD private@example.invalid'}});
+    await assert.rejects(Cloud.create({client:m.client}).loginPassword('responsavel@example.test','PRIVATE_PASSWORD'),error=>{
+      assert.equal(error.code,expected);assert.equal(error.cause,undefined);assert.doesNotMatch(error.message,/PRIVATE_PASSWORD|private@example/);return true;
+    });
+  }
 });
 
 test('login com senha vazio falha antes da chamada ao SDK', async () => {

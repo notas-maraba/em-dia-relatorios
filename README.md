@@ -2,6 +2,10 @@
 
 Aplicativo em português para acompanhar relatórios mensais, cadastrar publicadores e períodos de pioneiro, e gerar PDFs mensais e anuais.
 
+A tela aproveita a largura dos celulares e respeita as áreas seguras do aparelho, mantendo o zoom disponível. Se o navegador estiver em “Versão para computador”, desmarque essa opção ou escolha “Solicitar Site Móvel”. Quando identifica essa diferença em um celular, o aplicativo mostra uma orientação que pode ser fechada.
+
+Na entrada, falhas de conexão, indisponibilidade do serviço e excesso de tentativas têm mensagens próprias. Quando o acesso foi confirmado mas os dados privados não puderam ser carregados, use “Tentar carregar novamente”. Essa falha não apaga as alterações pendentes do aparelho nem confirma dados ainda não carregados.
+
 No checklist e em Publicadores, o botão de lixeira abre Remover publicador. Encerrar acompanhamento preserva o cartão e todos os registros: o último mês escolhido continua incluído e as pendências param nos meses seguintes. Relatórios e rascunhos já registrados permanecem no histórico e no checklist de seus meses. Em Publicadores → Todos os cadastros, é possível retomar o acompanhamento contínuo.
 
 Excluir cadastro é uma opção separada para um cartão criado por engano, sem histórico. Exige internet, sincronização das pendências, confirmação pelo nome e confirmação do servidor. O banco bloqueia a exclusão quando há relatórios, lembretes, acesso vinculado, revisões, diário, cronômetro ou acompanhamento pessoal. Administrador e superintendente usam essas ações nos grupos autorizados; o acesso de publicador e a área Meu cartão não oferecem remoção de pessoas.
