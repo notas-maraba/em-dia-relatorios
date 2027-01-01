@@ -870,6 +870,28 @@
       } catch (error) { throw mappedError(error); }
     }
 
+    function passwordLoginError(error, credentialsRejected = false) {
+      const source = error instanceof CloudError && error.cause ? error.cause : error;
+      const code = String(error?.code || source?.code || ''), status = Number(source?.status);
+      // Auth errors can retain request details. Inspect only classification fields,
+      // and return static text without the SDK object, message or credentials.
+      if (status === 429 || ['over_request_rate_limit', 'login_rate_limit'].includes(code)) {
+        return new CloudError('Aguarde um pouco antes de tentar entrar novamente.', 'login_rate_limit');
+      }
+      if (status >= 500 || code === 'login_unavailable') {
+        return new CloudError('O serviço de acesso está temporariamente indisponível. Tente novamente em alguns instantes.', 'login_unavailable');
+      }
+      if (code === 'login_unconfirmed' || error instanceof AuthRequiredError) {
+        return new CloudError('Não foi possível confirmar o acesso. Tente entrar novamente.', 'login_unconfirmed');
+      }
+      if (credentialsRejected && source?.name !== 'AuthRetryableFetchError' &&
+          !['network_error', 'request_timeout', 'login_network_error'].includes(code) &&
+          ([400,401,403,422].includes(status) || ['invalid_credentials','email_not_confirmed','user_banned'].includes(code))) {
+        return new CloudError('Não foi possível entrar. Confira o e-mail autorizado e a senha.', 'login_failed');
+      }
+      return new CloudError('Não foi possível conectar ao serviço de acesso. Verifique a internet e tente novamente.', 'login_network_error');
+    }
+
     async function loginPassword(email, password) {
       const normalized = String(email || '').trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) || typeof password !== 'string' || !password) {
@@ -878,19 +900,17 @@
       try {
         // The password only goes to Supabase Auth. It is never stored by this module or included in errors.
         const result = await client.auth.signInWithPassword({email: normalized, password});
-        if (result.error) {
-          if (result.error.status === 429 || result.error.code === 'over_request_rate_limit') {
-            throw new CloudError('Aguarde um pouco antes de tentar entrar novamente.', 'login_rate_limit');
-          }
-          throw new CloudError('Não foi possível entrar. Confira o e-mail autorizado e a senha.', 'login_failed');
-        }
+        if (result.error) throw passwordLoginError(result.error, true);
         const verified = await session();
-        if (!verified) throw new CloudError('Não foi possível confirmar o acesso. Tente entrar novamente.', 'login_failed');
+        if (!verified) throw new CloudError('Não foi possível confirmar o acesso. Tente entrar novamente.', 'login_unconfirmed');
         return {signedIn: true};
       } catch (error) {
-        if (error instanceof CloudError) throw error;
-        // An Auth transport error can contain request details. Do not retain it as a cause.
-        throw new CloudError('Não foi possível entrar. Confira sua conexão e tente novamente.', 'login_failed');
+        if (error instanceof CloudError && ['login_failed','login_rate_limit','login_unavailable','login_network_error','login_unconfirmed'].includes(error.code)) {
+          // Rebuild even our classified errors so no transport cause can escape.
+          if (error.code === 'login_failed') throw passwordLoginError({status:400}, true);
+          throw passwordLoginError(error);
+        }
+        throw passwordLoginError(error);
       }
     }
 

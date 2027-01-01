@@ -476,3 +476,26 @@
 .own-condition h2{font-size:16px;margin-top:2px;overflow-wrap:anywhere}
 .own-condition .section-title>.btn{flex:none}
 .declared-condition-note{font-size:11px;line-height:1.5;overflow-wrap:anywhere}
+
+/* Keep phone edges and display scaling comfortable without restricting zoom. */
+@media screen{
+  html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+  body{min-height:100vh;min-height:100dvh}
+  .header{padding-top:env(safe-area-inset-top,0px)}
+  .shell{padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px))}
+  .mobile-nav{padding-left:max(7px,env(safe-area-inset-left,0px));padding-right:max(7px,env(safe-area-inset-right,0px))}
+  dialog header,.modal-body,dialog footer{padding-left:max(20px,env(safe-area-inset-left,0px));padding-right:max(20px,env(safe-area-inset-right,0px))}
+  .mobile-view-notice{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--amber-bg);color:var(--ink);border-bottom:1px solid var(--line);font-size:13px;line-height:1.45}
+  .mobile-view-notice p{min-width:0;overflow-wrap:anywhere}
+  .mobile-view-notice .icon-btn{background:transparent;color:inherit;border-color:transparent;font-size:26px}
+}
+@media screen and (max-width:600px){
+  body,.shell{max-width:none}
+  .mobile-nav{width:100%}
+  dialog{width:100%}
+  #toasts{width:calc(100% - 30px);max-width:calc(100% - 30px)}
+}
+@media screen and (max-width:360px){
+  .shell{padding-left:max(13px,env(safe-area-inset-left,0px));padding-right:max(13px,env(safe-area-inset-right,0px))}
+}
+@media print{.mobile-view-notice{display:none!important}}

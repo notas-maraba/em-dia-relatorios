@@ -310,7 +310,14 @@ function create({cloud,core:C,indexedDB,identity,online=()=>true,now=()=>Date.no
     logout:logoutSafe,subscribeAuth:fn=>{authListeners.add(fn);const stop=cloud.subscribeAuth?.((event,session)=>{if(event==='SIGNED_OUT'){active=null;notify();}fn(event,session);});return()=>{authListeners.delete(fn);stop?.();};}
   };
   for(const method of ['createGroup','transferGroups','transferPublisher','publisherAccounts','listUsers','createUser','assignUser','createPublisherUser','listPersonalBindings','bindPersonalCard'])api[method]=(...args)=>onlineOnly(method,args);
-  for(const method of ['login','loginPassword'])api[method]=async(...args)=>{const result=await onlineOnly(method,args);active=null;await ready();return result;};
+  // Keep authorization revalidation after a deliberate login, including when an
+  // account already has a cache. Transport/storage preparation failures happen
+  // after verified credentials and must not be reported as a rejected password.
+  for(const method of ['login','loginPassword'])api[method]=async(...args)=>{
+    const result=await onlineOnly(method,args),userId=await identityId();active=null;
+    try{await ready();if(await identityId()!==userId)throw new Errors.AuthRequiredError();const status=getSyncStatus();if(status.blocked)throw new Errors.AccessDeniedError();if(result?.signedIn&&(!status.available||status.scope?.userId!==userId))return {...result,privateDataReady:false};return result;}
+    catch(error){if(await identityId()!==userId)throw new Errors.AuthRequiredError();if(['auth_required','access_denied'].includes(error?.code))throw error;return {...result,privateDataReady:false};}
+  };
   api.saveOwnHours=async({date,minutes,expectedVersion}={})=>{const diary=await readResource('diary:'+String(date).slice(0,7)),items=diary.launches.filter(item=>item.date===date);
     if(items.length>1)throw new OfflineError('Edite os lançamentos individuais desta data.','invalid_input');
     if(!items.length&&minutes===null){if(expectedVersion!==diary.version)throw new OfflineError('Atualize o diário antes de continuar.','conflict');return {...diary,unchanged:true,queued:await hasPending()};}

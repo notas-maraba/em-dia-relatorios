@@ -172,7 +172,7 @@ function ownState(bundle,profile){
     people:[{id:person.id,name:person.name,startMonth:person.startMonth,endMonth:person.endMonth,notes:'',roles:person.roles.map(r=>({kind:r.kind,start:r.start,end:r.end})),...(monthConditions===undefined?{}:{monthConditions:{...monthConditions}})}],reports};
   C.validate(clean);return clean;
 }
-async function loadCloud({discard=false,quiet=false}={}){
+async function loadCloud({discard=false,quiet=false,afterLogin=false}={}){
 if(saving||loading||adminBusy)return;
 if((dirty||failedCandidate)&&!discard){if(quiet)return;if(!confirm('Recarregar os dados da nuvem e descartar as alterações não salvas desta tela? Baixe uma cópia primeiro, se precisar preservá-las.'))return;discard=true;}
 const epoch=authEpoch,requestedGroupId=selectedGroup?.id||null;
@@ -228,7 +228,7 @@ try{
   if(!current())return;
   if(error instanceof window.EmDiaCloud.AuthRequiredError){wipePrivateState();cloudPhase='signed-out';cloudMessage='Sua sessão terminou. Entre novamente para continuar.';}
   else if(error instanceof window.EmDiaCloud.AccessDeniedError){wipePrivateState();account=null;cloudPhase='denied';cloudMessage='Esta conta não tem autorização para acessar os relatórios.';}
-  else{blocked=true;cloudPhase=profileData?'ready':'error';cloudMessage=error?.code==='offline_unavailable'?readableError(error):state?'Não foi possível atualizar a nuvem. Os dados exibidos foram carregados anteriormente. Recarregue para voltar a editar.':'Não foi possível carregar os dados privados. Verifique a conexão e tente novamente.';if(quiet&&state&&(dirty||$('#modal').open||saving||failedCandidate)){updateHeader();toast(cloudMessage,true);return;}}
+  else{blocked=true;cloudPhase=profileData?'ready':'error';cloudMessage=afterLogin&&!state?'Seu acesso foi confirmado, mas não foi possível carregar os dados privados. Toque em Tentar carregar novamente quando a conexão voltar.':error?.code==='offline_unavailable'?readableError(error):state?'Não foi possível atualizar a nuvem. Os dados exibidos foram carregados anteriormente. Recarregue para voltar a editar.':'Não foi possível carregar os dados privados. Verifique a conexão e tente novamente.';if(quiet&&state&&(dirty||$('#modal').open||saving||failedCandidate)){updateHeader();toast(cloudMessage,true);return;}}
   render();
 }finally{if(current()){loading=false;toggleBusy();}}
 }
@@ -250,8 +250,8 @@ async function submitLogin(form){
   if(loginBusy||!cloud||!accessApi)return;const fields=new FormData(form),email=String(fields.get('email')||'').trim(),rememberEmail=fields.has('rememberEmail'),stayConnected=fields.has('stayConnected');let password=String(fields.get('password')||'');fields.delete?.('password');
   if(!email||!$('#login-email').checkValidity()){password='';toast('Informe um e-mail válido.',true);return;}if(!password){toast('Informe a senha.',true);return;}
   loginEmailDraft=email;loginChoices={email,rememberEmail,stayConnected};loginBusy=true;cloudMessage='';$('#login-password').value='';render();
-  try{accessApi.prepareLogin({stayConnected});await cloud.loginPassword(email,password);password='';let preferenceWarning='';try{accessApi.rememberSuccessfulEmail(email,rememberEmail);}catch(_){preferenceWarning='Você entrou, mas não foi possível guardar a preferência de e-mail neste aparelho.';}loginEmailDraft=null;loginChoices=null;await loadCloud();if(preferenceWarning)toast(preferenceWarning,true);}
-  catch(error){cloudPhase='error';cloudMessage=['storage_unavailable','auth_changed'].includes(error?.code)?readableError(error):'Não foi possível entrar. Confira o e-mail, a senha e sua conexão.';}
+  try{accessApi.prepareLogin({stayConnected});const result=await cloud.loginPassword(email,password);password='';let preferenceWarning='';try{accessApi.rememberSuccessfulEmail(email,rememberEmail);}catch(_){preferenceWarning='Você entrou, mas não foi possível guardar a preferência de e-mail neste aparelho.';}loginEmailDraft=null;loginChoices=null;if(result?.privateDataReady===false){cloudPhase='error';cloudMessage='Seu acesso foi confirmado, mas não foi possível preparar os dados privados neste aparelho. Toque em Tentar carregar novamente quando a conexão voltar.';}else await loadCloud({afterLogin:true});if(preferenceWarning)toast(preferenceWarning,true);}
+  catch(error){cloudPhase='error';const messages={login_failed:'Não foi possível entrar. Confira o e-mail autorizado e a senha.',login_rate_limit:'Aguarde um pouco antes de tentar entrar novamente.',login_unavailable:'O serviço de acesso está temporariamente indisponível. Tente novamente em alguns instantes.',login_network_error:'Não foi possível conectar ao serviço de acesso. Verifique a internet e tente novamente.',network_error:'A conexão não respondeu. Tente entrar novamente quando a internet estiver disponível.',online_required:'Conecte-se à internet para entrar na sua conta.',login_unconfirmed:'Não foi possível confirmar o acesso. Tente entrar novamente.',auth_required:'Não foi possível confirmar o acesso. Entre novamente para continuar.',access_denied:'Esta conta ou vínculo não tem autorização para abrir os dados. As pendências deste aparelho permanecem salvas. Peça ao administrador para conferir seu acesso.'};cloudMessage=['storage_unavailable','auth_changed'].includes(error?.code)?readableError(error):messages[error?.code]||'Não foi possível entrar. Confira o e-mail, a senha e sua conexão.';}
   finally{password='';loginBusy=false;render();}
 }
 

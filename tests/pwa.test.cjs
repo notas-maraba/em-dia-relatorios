@@ -99,7 +99,7 @@ test('manifest resolves inside the GitHub Pages folder and uses real install ico
 
 test('service worker installation fetches only exact static public assets without credentials', async () => {
   const w = worker(); await w.lifecycle('install');
-  assert.equal(w.requests.length, 20); assert.equal(new Set(w.requests.map(r => r.url)).size, 20);
+  assert.equal(w.requests.length, 21); assert.equal(new Set(w.requests.map(r => r.url)).size, 21);
   assert.ok([...w.stores.keys()][0].endsWith(VERSION), 'The shell cache must use the package release');
   const manifest = JSON.parse(source('manifest.webmanifest')), html = source('index.html');
   const iconPaths = manifest.icons.map(icon => new URL(icon.src, SITE).href);
